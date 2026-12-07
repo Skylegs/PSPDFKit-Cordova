@@ -129,11 +129,11 @@ open platforms/ios/Podifile
 ```diff
 source 'https://github.com/CocoaPods/Specs.git'
 - platform :ios, '11.0'
-+ platform :ios, '15.0'
++ platform :ios, '17.0'
 use_frameworks!
 target 'MyApp' do
 	project 'MyApp.xcodeproj'
-	pod 'PSPDFKit', podspec: 'https://customers.pspdfkit.com/pspdfkit-ios/latest.podspec'
+	pod 'PSPDFKit', podspec: 'https://my.nutrient.io/pspdfkit-ios/27.2.0.podspec'
 end
 ```
 
