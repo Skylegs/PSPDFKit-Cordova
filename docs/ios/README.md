@@ -79,6 +79,16 @@ Follow [these steps to run the PSPDFKit-Demo](https://pspdfkit.com/getting-start
 
 You can find the API documentation in [PSPDFKit.js](../../www/PSPDFKit.js).
 
+On iOS, callers that inspect the file on dismissal can pass
+`saveDirtyAnnotationsOnDismiss: true` to `present`. This uses synchronous
+viewer autosave, which may briefly block the UI on complex PDFs. If autosave
+is enabled and annotations are still dirty at dismissal, the bridge waits for
+an asynchronous fallback save before emitting `didDismiss`. The event reports
+`savedAnnotationsOnDismiss`, `hasDirtyAnnotations`, and `saveError` on failure.
+If saving failed or annotations are still dirty, callers should keep the
+working copy and not treat it as ready to upload. Omitting the option preserves
+the default viewer behavior.
+
 ## Troubleshooting
 
 ### Problem:

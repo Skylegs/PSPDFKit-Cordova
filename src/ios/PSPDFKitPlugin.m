@@ -24,6 +24,12 @@
 @property (nonatomic, strong) PSPDFDocument *pdfDocument;
 @property (nonatomic, strong) NSDictionary *defaultOptions;
 @property (nonatomic) BOOL disableAutomaticSaving;
+@property (nonatomic) NSUInteger pendingDocumentSaves;
+@property (nonatomic) BOOL waitingToReportDismissal;
+@property (nonatomic, strong) NSError *documentSaveError;
+@property (nonatomic) BOOL saveDirtyAnnotationsOnDismiss;
+@property (nonatomic) BOOL savingDirtyAnnotationsOnDismiss;
+@property (nonatomic) BOOL savedAnnotationsOnDismiss;
 @property (nonatomic) PSPDFImageQuality allowedImageQualities;
 
 @end
@@ -887,6 +893,15 @@ void runOnMainQueueWithoutDeadlocking(void (^block)(void)) {
     self.disableAutomaticSaving = shouldDisable.boolValue;
 }
 
+- (void)setSaveDirtyAnnotationsOnDismissForPSPDFViewControllerWithJSON:(NSNumber *)value {
+    self.saveDirtyAnnotationsOnDismiss = value.boolValue;
+    if (self.saveDirtyAnnotationsOnDismiss) {
+        [_pdfController updateConfigurationWithBuilder:^(PSPDFConfigurationBuilder *builder) {
+            builder.allowBackgroundSaving = NO;
+        }];
+    }
+}
+
 - (NSNumber *)disableAutomaticSavingAsJSON {
     return @(self.disableAutomaticSaving);
 }
@@ -1512,7 +1527,24 @@ void runOnMainQueueWithoutDeadlocking(void (^block)(void)) {
 #pragma mark Delegate methods
 
 - (BOOL)pdfViewController:(PSPDFViewController *)pdfController shouldSaveDocument:(nonnull PSPDFDocument *)document withOptions:(NSDictionary<PSPDFDocumentSaveOption,id> *__autoreleasing  _Nonnull * _Nonnull)options {
-    return !self.disableAutomaticSaving;
+    if (self.disableAutomaticSaving) {
+        return NO;
+    }
+    if (self.saveDirtyAnnotationsOnDismiss && pdfController == _pdfController) {
+        self.pendingDocumentSaves++;
+    }
+    return YES;
+}
+
+- (void)pdfViewController:(PSPDFViewController *)pdfController didSaveDocument:(PSPDFDocument *)document error:(NSError *)error {
+    if (pdfController != _pdfController || self.pendingDocumentSaves == 0) {
+        return;
+    }
+    self.pendingDocumentSaves--;
+    self.documentSaveError = error;
+    if (self.waitingToReportDismissal && self.pendingDocumentSaves == 0) {
+        [self completePDFDismissal];
+    }
 }
 
 - (void)pdfViewController:(PSPDFViewController *)pdfController willBeginDisplayingPageView:(PSPDFPageView *)pageView forPageAtIndex:(NSInteger)pageIndex {
@@ -1548,13 +1580,64 @@ static NSString *PSPDFStringFromCGRect(CGRect rect) {
 }
 
 - (void)pdfViewControllerDidDismiss:(PSPDFViewController *)pdfController {
+    if (pdfController != _pdfController) {
+        return;
+    }
+    // Consumers may inspect or delete the PDF as soon as didDismiss is sent.
+    if (self.pendingDocumentSaves > 0) {
+        self.waitingToReportDismissal = YES;
+        return;
+    }
+    [self completePDFDismissal];
+}
+
+- (void)completePDFDismissal {
+    if (self.savingDirtyAnnotationsOnDismiss) {
+        return;
+    }
+
+    PSPDFViewController *controller = _pdfController;
+    PSPDFDocument *document = controller.document;
+    if (!self.saveDirtyAnnotationsOnDismiss || self.disableAutomaticSaving ||
+        !controller.configuration.isAutosaveEnabled || document.annotationSaveMode == PSPDFAnnotationSaveModeDisabled ||
+        self.documentSaveError || !document.hasDirtyAnnotations) {
+        [self finishPDFDismissal];
+        return;
+    }
+
+    // The viewer may dismiss with dirty annotations and no autosave callback pending.
+    self.savingDirtyAnnotationsOnDismiss = YES;
+    [document saveWithOptions:nil completionHandler:^(NSError *error, NSArray<PSPDFAnnotation *> *savedAnnotations) {
+        if (controller != self.pdfController) {
+            return;
+        }
+        self.documentSaveError = error;
+        self.savedAnnotationsOnDismiss = !error && savedAnnotations.count > 0;
+        [self finishPDFDismissal];
+    }];
+}
+
+- (void)finishPDFDismissal {
+    NSMutableDictionary *event = [@{@"type": @"didDismiss"} mutableCopy];
+    if (self.saveDirtyAnnotationsOnDismiss) {
+        event[@"hasDirtyAnnotations"] = @(_pdfController.document.hasDirtyAnnotations);
+        event[@"savedAnnotationsOnDismiss"] = @(self.savedAnnotationsOnDismiss);
+        if (self.documentSaveError) {
+            event[@"saveError"] = self.documentSaveError.localizedDescription;
+        }
+    }
+    self.documentSaveError = nil;
+    self.waitingToReportDismissal = NO;
+    self.saveDirtyAnnotationsOnDismiss = NO;
+    self.savingDirtyAnnotationsOnDismiss = NO;
+    self.savedAnnotationsOnDismiss = NO;
     //release the pdf document and controller
     _pdfDocument = nil;
     _pdfController = nil;
     _navigationController = nil;
 
     //send event
-    [self sendEventWithJSON:@"{type:'didDismiss'}"];
+    [self sendEventWithJSON:event];
 }
 
 - (BOOL)pdfViewController:(PSPDFViewController *)pdfController shouldShowUserInterface:(BOOL)animated {
