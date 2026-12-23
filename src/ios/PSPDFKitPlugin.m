@@ -1583,7 +1583,7 @@ static NSString *PSPDFStringFromCGRect(CGRect rect) {
     if (pdfController != _pdfController) {
         return;
     }
-    // Consumers may inspect or delete the PDF as soon as didDismiss is sent.
+    // Skylegs compatibility: EFB checks or deletes the working copy on didDismiss, so wait for autosave.
     if (self.pendingDocumentSaves > 0) {
         self.waitingToReportDismissal = YES;
         return;
@@ -1605,7 +1605,7 @@ static NSString *PSPDFStringFromCGRect(CGRect rect) {
         return;
     }
 
-    // The viewer may dismiss with dirty annotations and no autosave callback pending.
+    // If autosave didn't run, save the remaining edits before notifying EFB.
     self.savingDirtyAnnotationsOnDismiss = YES;
     [document saveWithOptions:nil completionHandler:^(NSError *error, NSArray<PSPDFAnnotation *> *savedAnnotations) {
         if (controller != self.pdfController) {
